@@ -1,0 +1,245 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Swift/Wasm browser transport bring-up</title>
+<script type="importmap">
+{
+  "imports": {
+    "@bjorn3/browser_wasi_shim": "../../.build/wasm-browser/Package/node_modules/@bjorn3/browser_wasi_shim/dist/index.js"
+  }
+}
+</script>
+<body>Running the Swift/Wasm browser transport checks…</body>
+<script type="module">
+async function run() {
+    // Runner polling must not enter the host-clock test's timer inventory.
+    const runnerTimeout = globalThis.setTimeout.bind(globalThis);
+    globalThis.browserFixturePause = milliseconds => new Promise(resolve => runnerTimeout(resolve, milliseconds));
+    const startupStart = performance.now();
+    globalThis.browserTailnetDiagnosticsEnabled = true;
+    const output = "../../.build/wasm-browser/Package";
+    const [{ instantiate }, { defaultBrowserSetup }] = await Promise.all([
+        import(`${output}/instantiate.js`),
+        import(`${output}/platforms/browser.js`),
+    ]);
+    const options = await defaultBrowserSetup({
+        module: fetch(`${output}/WasmBrowser.wasm`),
+        getImports: () => ({}),
+    });
+    if (new URLSearchParams(location.search).has("traceTimers")) {
+        // Bounded test-only timing metadata; never retain callbacks or payloads.
+        const originalTimeout = globalThis.setTimeout;
+        const originalClear = globalThis.clearTimeout;
+        const pendingTimers = new Map();
+        globalThis.browserTimerTrace = [];
+        globalThis.setTimeout = (callback, delay, ...args) => {
+            const item = { delay: Number(delay), fired: false, cleared: false };
+            if (globalThis.browserTimerTrace.length < 64) globalThis.browserTimerTrace.push(item);
+            const id = originalTimeout(() => {
+                item.fired = true;
+                pendingTimers.delete(id);
+                callback(...args);
+            }, delay);
+            pendingTimers.set(id, item);
+            return id;
+        };
+        globalThis.clearTimeout = id => {
+            const item = pendingTimers.get(id);
+            if (item) { item.cleared = true; pendingTimers.delete(id); }
+            originalClear(id);
+        };
+    }
+    const app = await instantiate(options);
+    const { swiftHostFixtures } = await import('./swift-host-fixtures.mjs');
+    globalThis.browserSwiftHostFixture = swiftHostFixtures();
+    const startupMilliseconds = performance.now() - startupStart;
+    const memoryBytes = () => app.instance.exports.memory?.buffer.byteLength ?? null;
+    const wasmMemoryInitialBytes = memoryBytes();
+    const query = new URLSearchParams(location.search);
+    if (query.has("peerPackets")) {
+        globalThis.browserMeasureFast = true;
+        const samples = [];
+        for (const peers of [8, 512]) {
+            const run = async indexed => {
+                const start = performance.now();
+                const transfer = JSON.parse(await app.exports.benchmarkBrowserPacketTransfer(peers, indexed));
+                const milliseconds = performance.now() - start;
+                if (transfer.status !== 200 || !transfer.tls || transfer.relayPackets < 1) {
+                    throw Error("Incomplete peer transfer");
+                }
+                return { peers, indexed, packets: transfer.relayPackets, milliseconds };
+            };
+            await run(false);
+            await run(true);
+            for (const indexed of [false, true, true, false, false, true, true, false]) {
+                samples.push(await run(indexed));
+            }
+        }
+        document.body.textContent = JSON.stringify(samples);
+        return;
+    }
+    if (query.has("peerBenchmark")) {
+        const results = [];
+        for (const peers of [8, 512]) {
+            const run = () => app.exports.benchmarkBrowserPeers(peers, 4096, 128);
+            run();
+            results.push({ peers, samples: Array.from({ length: 5 }, run) });
+        }
+        document.body.textContent = JSON.stringify(results);
+        return;
+    }
+    globalThis.browserPhase = "Swift host callbacks and storage";
+    const swiftHostChecks = await app.exports.runBrowserSwiftHostChecks();
+    globalThis.browserPhase = "Swift host transport";
+    let swiftTransportChecks;
+    const nativeWebSocket = globalThis.WebSocket;
+    try {
+        globalThis.WebSocket = globalThis.browserSwiftHostFixture.WebSocket;
+        swiftTransportChecks = await app.exports.runBrowserSwiftTransportChecks();
+    } finally { globalThis.WebSocket = nativeWebSocket; }
+    globalThis.browserPhase = "Swift host leases";
+    const swiftLeaseChecks = await app.exports.runBrowserSwiftLeaseChecks();
+    if (swiftHostChecks !== 24 || swiftTransportChecks !== 21 || swiftLeaseChecks !== 8)
+        throw Error('Incomplete Swift host regression selection');
+    globalThis.browserPhase = "Swift identity storage";
+    const identityStorageChecks = await app.exports.runBrowserIdentityStorageChecks();
+    if (identityStorageChecks !== 9) throw Error('Identity storage checks failed');
+    globalThis.browserPhase = "base checks";
+    const result = {
+        startupMilliseconds, wasmMemoryInitialBytes,
+        swiftHostChecks, swiftTransportChecks, lifecycleChecks: swiftLeaseChecks, identityStorageChecks,
+        channelChecks: await app.exports.runBrowserChannelChecks(),
+        earlyPolicyChecks: await app.exports.runBrowserEarlyPolicyChecks(),
+        identity: JSON.parse(await app.exports.browserIdentitySummary()),
+        identityChecks: await app.exports.runBrowserIdentityChecks(),
+        controlModelChecks: await app.exports.runBrowserControlModelChecks(),
+    };
+    if (result.earlyPolicyChecks !== 3) throw new Error("Early policy checks failed");
+    if (result.channelChecks !== 7) throw new Error("Channel checks failed");
+    if (result.controlModelChecks !== 3) throw new Error("Control model checks failed");
+    if (result.identityChecks !== 11) throw new Error("Identity checks failed");
+    if (typeof app.exports.runBrowserClock === "function") {
+        globalThis.browserPhase = "browser deadline clock";
+        const clockStart = performance.now();
+        result.clockMilliseconds = await app.exports.runBrowserClock();
+        result.clockHostMilliseconds = performance.now() - clockStart;
+        if (result.clockMilliseconds < 5 || result.clockHostMilliseconds < 5) throw new Error("Browser deadline fired early");
+    }
+    if (!query.has("identityOnly")) {
+        if (typeof app.exports.runBrowserControlFlow === "function") {
+            globalThis.browserPhase = "control HTTP2 receive flow control";
+            result.controlFlowChecks = await app.exports.runBrowserControlFlow();
+            if (result.controlFlowChecks !== 1) throw new Error("Control HTTP2 flow checks failed");
+        }
+        globalThis.browserPhase = "encrypted TCP";
+        result.tcp = JSON.parse(await app.exports.runBrowserTCP());
+        result.tcpChecks = result.tcp.status === 200 ? 1 : 0;
+        if (typeof app.exports.runBrowserTLS === "function") {
+            globalThis.browserPhase = "verified TLS engine";
+            result.tlsChecks = await app.exports.runBrowserTLS();
+            globalThis.browserPhase = "HTTPS over encrypted TCP";
+            const streamStart = performance.now();
+            result.https = JSON.parse(await app.exports.runBrowserHTTPS());
+            result.streamingFixtureMilliseconds = performance.now() - streamStart;
+            if (query.has('measure')) {
+                // Same verified payloads, without the correctness case's slow
+                // consumer. Setup/TLS handshakes are included in every sample.
+                globalThis.browserMeasureFast = true;
+                try {
+                    result.httpsMeasurement = { workload: 'three encrypted HTTPS exchanges, IPv4/IPv6, setup included', bytesPerSample: 589824, samples: [] };
+                    for (let sample = 0; sample < 3; sample++) {
+                        const start = performance.now();
+                        const verified = JSON.parse(await app.exports.runBrowserHTTPS());
+                        if (verified.status !== 200) throw Error('Measured exchange failed');
+                        const milliseconds = performance.now() - start;
+                        result.httpsMeasurement.samples.push({ milliseconds, mebibytesPerSecond: 0.5625 * 1000 / milliseconds });
+                    }
+                } finally { globalThis.browserMeasureFast = false; }
+            }
+            if (result.tlsChecks !== 4 || result.https.status !== 200 || result.https.tls !== true) throw new Error("Verified HTTPS checks failed");
+        }
+        if (result.tcpChecks !== 1) throw new Error("Encrypted TCP checks failed");
+        globalThis.browserPhase = "WireGuard";
+        result.wireGuardChecks = await app.exports.runBrowserWireGuard(false);
+        if (result.wireGuardChecks !== 6) throw new Error("WireGuard checks failed");
+        result.hybridWireGuardChecks = await app.exports.runBrowserHybridWireGuard(false);
+        if (result.hybridWireGuardChecks !== 6) throw new Error("Hybrid WireGuard checks failed");
+        result.handshakeMicroseconds = JSON.parse(await app.exports.measureBrowserHandshakes());
+        result.cryptoChecks = await app.exports.runBrowserCrypto();
+        if (result.cryptoChecks !== 6) throw new Error("Crypto checks failed");
+        if (query.has("echo")) {
+            const url = new URL("/echo", location.href); url.protocol = "ws:";
+            result.echoChecks = await app.exports.runBrowserEcho(url.href);
+            if (result.echoChecks !== 4) throw new Error("Binary echo checks failed");
+        }
+        if (query.has("network")) {
+            result.networkChecks = await app.exports.runBrowserProbe();
+            result.noiseChecks = await app.exports.runBrowserNoise();
+            result.derpChecks = await app.exports.runBrowserDERP();
+            result.wireGuardRelayChecks = await app.exports.runBrowserWireGuard(true);
+            if (result.wireGuardRelayChecks !== 6) throw new Error("WireGuard relay checks failed");
+            result.hybridWireGuardRelayChecks = await app.exports.runBrowserHybridWireGuard(true);
+            if (result.hybridWireGuardRelayChecks !== 6) throw new Error("Hybrid WireGuard relay checks failed");
+            if (typeof app.exports.runBrowserHTTP2 === 'function') {
+                result.http2Status = await app.exports.runBrowserHTTP2();
+                if (result.http2Status !== 302) throw new Error(`Unexpected control GET status: ${result.http2Status}`);
+                result.http2Checks = 1;
+            }
+            if (result.derpChecks !== 6) throw new Error("DERP relay checks failed");
+            if (result.noiseChecks !== 2) throw new Error("Control Noise handshake failed");
+            if (result.networkChecks !== 3) throw new Error("Public endpoint checks failed");
+        }
+        if (!query.has("echo") && !query.has("network")) {
+            document.body.textContent = "Swift/Wasm crypto checks passed. Add ?network=1 for public bootstrap checks; binary loopback checks use run-browser.cjs.";
+        }
+    }
+    if (query.has("identityOnly") && query.has("network")) {
+        result.noiseChecks = await app.exports.runBrowserNoise();
+        if (result.noiseChecks !== 2) throw new Error("Reloaded Noise handshake failed");
+        if (typeof app.exports.runBrowserHTTP2 === 'function') {
+            result.http2Status = await app.exports.runBrowserHTTP2();
+            if (result.http2Status !== 302) throw new Error(`Unexpected reloaded control GET status: ${result.http2Status}`);
+            result.http2Checks = 1;
+        }
+    }
+    if (query.has("headscale")) {
+        if (typeof app.exports.runBrowserEnrollment !== 'function') throw new Error("HTTP2 enrollment export missing");
+        const mode = query.get("headscale");
+        const response = await fetch(`/fixture/config?mode=${mode}`, { cache: 'no-store' });
+        if (!response.ok) throw new Error("Fixture config failed");
+        const config = await response.json();
+        result.authKeyProvided = config.authKey.length > 0;
+        try {
+            result.enrollment = JSON.parse(await app.exports.runBrowserEnrollment(location.origin, config.authority, config.authKey, mode));
+            if (config.authKey && Object.values(localStorage).some(value => value.includes(config.authKey)))
+                throw new Error('Enrollment key persisted');
+        } finally { config.authKey = ''; }
+    }
+    if (query.has("tailnet")) {
+        if (typeof app.exports.runBrowserTailnetCounter !== 'function') throw new Error("Tailnet HTTPS export missing");
+        globalThis.browserPhase = "registered tailnet HTTPS counter";
+        const mode = query.get("tailnet");
+        const response = await fetch(`/fixture/tailnet?mode=${mode}`, { cache: 'no-store' });
+        if (!response.ok) throw new Error("Tailnet setup unavailable");
+        const config = await response.json();
+        result.tailnetAuthKeyProvided = config.authKey.length > 0;
+        try {
+            result.tailnet = JSON.parse(await app.exports.runBrowserTailnetCounter(config.authKey, config.hostname));
+            if (config.authKey && Object.values(localStorage).some(value => value.includes(config.authKey)))
+                throw new Error("Tailnet enrollment key persisted");
+        } finally { config.authKey = ''; }
+    }
+    result.remainingHandles = await app.exports.browserChecksResourceCount();
+    if (result.remainingHandles !== 0) throw new Error("Browser socket handle leaked");
+    result.wasmMemoryAfterChecksBytes = memoryBytes();
+    globalThis.browserChecksResult = result;
+    if (query.has("echo") || query.has("network")) document.body.textContent = `PASS: ${JSON.stringify(result)}`;
+}
+
+try {
+    await run();
+} catch (error) {
+    globalThis.browserChecksResult = { error: String(error), phase: globalThis.browserPhase, tailnetStage: globalThis.browserTailnetFixtureStage, tailnetFailure: globalThis.browserTailnetFailure, tailnetTraffic: globalThis.browserTailnetTraffic };
+    document.body.textContent = `FAIL: ${error}`;
+    console.error(error);
+}
+</script>

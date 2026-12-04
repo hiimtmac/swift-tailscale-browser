@@ -1,0 +1,69 @@
+# CI for swift-tailscale-browser. Every job is "setup, then make TARGET": run the same make
+# targets locally to reproduce it. Manual dispatch only while the repositories
+# are private; enable the commented triggers at launch (pull requests and main
+# run the checks suite, the nightly schedule runs everything but manual suites).
+name: CI
+
+on:
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: Which jobs to run
+        type: choice
+        default: checks
+        options:
+          - checks
+          - all
+
+  # pull_request:
+  # push:
+  #   branches: [main]
+  # schedule:
+  #   - cron: '17 6 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}-${{ inputs.suite || github.event_name }}
+  cancel-in-progress: true
+
+jobs:
+  browser:
+    name: Browser suite (Firefox)
+    if: github.event_name != 'workflow_dispatch' || inputs.suite == 'checks' || inputs.suite == 'all'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: swift-tailscale-browser
+      - uses: hiimtmac/swift-tailscale/.github/actions/setup@main
+        with:
+          package-path: swift-tailscale-browser
+          deps-token: ${{ secrets.DEPS_PAT }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: make build
+        working-directory: swift-tailscale-browser
+      - run: make browsers
+        working-directory: swift-tailscale-browser
+      - run: make test
+        working-directory: swift-tailscale-browser
+
+  lint:
+    name: Lint
+    if: github.event_name != 'workflow_dispatch' || inputs.suite == 'checks' || inputs.suite == 'all'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: swift-tailscale-browser
+      - uses: hiimtmac/swift-tailscale/.github/actions/setup@main
+        with:
+          package-path: swift-tailscale-browser
+          deps-token: ${{ secrets.DEPS_PAT }}
+      - run: make lint
+        working-directory: swift-tailscale-browser
