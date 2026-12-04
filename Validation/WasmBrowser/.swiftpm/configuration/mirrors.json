@@ -1,0 +1,9 @@
+{
+  "object" : [
+    {
+      "mirror" : "https://github.com/hiimtmac/swift-nio-ssl.git",
+      "original" : "https://github.com/apple/swift-nio-ssl.git"
+    }
+  ],
+  "version" : 1
+}
