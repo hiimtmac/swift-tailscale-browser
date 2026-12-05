@@ -46,7 +46,7 @@ let package = Package(
 	dependencies: [
 		.sibling("swift-tailscale"),
 		.package(url: "https://github.com/apple/swift-docc-plugin.git", from: "1.4.3"),
-		.package(url: "https://github.com/swiftwasm/JavaScriptKit.git", .upToNextMinor(from: "0.63.0")),
+		.package(url: "https://github.com/swiftwasm/JavaScriptKit.git", .upToNextMinor(from: "0.64.0")),
 	],
 	targets: [
 		.target(
