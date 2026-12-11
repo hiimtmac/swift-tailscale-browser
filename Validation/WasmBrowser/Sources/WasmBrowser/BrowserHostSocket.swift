@@ -1,0 +1,1 @@
+../../../../Sources/TailscaleBrowser/BrowserHostSocket.swift
