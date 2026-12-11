@@ -15,7 +15,7 @@ let settings: [SwiftSetting] = [
 let package = Package(
 	name: "WasmBrowser",
 	dependencies: [
-		.package(url: "https://github.com/hiimtmac/swift-serialization.git", exact: "0.1.4"),
+		.package(url: "https://github.com/hiimtmac/swift-serialization.git", exact: "0.1.5"),
 		.package(url: "https://github.com/swiftwasm/JavaScriptKit.git", exact: "0.65.0"),
 		.package(url: "https://github.com/apple/swift-crypto.git", exact: "5.1.2"),
 		.package(url: "https://github.com/apple/swift-collections.git", exact: "1.7.6"),
