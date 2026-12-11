@@ -1,6 +1,6 @@
 # CI for swift-tailscale-browser. Every job is "setup, then make TARGET": run the same make
-# targets locally to reproduce it. Manual dispatch only while the repositories
-# are private; enable the commented triggers at launch (pull requests and main
+# targets locally to reproduce it. Manual dispatch only until launch; enable
+# the commented triggers then (pull requests and main
 # run the checks suite, the nightly schedule runs everything but manual suites).
 name: CI
 
@@ -41,7 +41,6 @@ jobs:
       - uses: hiimtmac/swift-tailscale/.github/actions/setup@main
         with:
           package-path: swift-tailscale-browser
-          deps-token: ${{ secrets.DEPS_PAT }}
       - uses: actions/setup-node@v7
         with:
           node-version: 22
@@ -64,6 +63,5 @@ jobs:
       - uses: hiimtmac/swift-tailscale/.github/actions/setup@main
         with:
           package-path: swift-tailscale-browser
-          deps-token: ${{ secrets.DEPS_PAT }}
       - run: make lint
         working-directory: swift-tailscale-browser
