@@ -1,0 +1,3 @@
+version: 1
+# Browser DocC requires the WASI SDK and compiler-emitted symbol graphs.
+# SPI's hosted DocC builds support macOS, iOS, and Linux.
