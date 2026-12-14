@@ -103,10 +103,13 @@ async function run() {
     globalThis.browserPhase = "Swift identity storage";
     const identityStorageChecks = await app.exports.runBrowserIdentityStorageChecks();
     if (identityStorageChecks !== 9) throw Error('Identity storage checks failed');
+    globalThis.browserPhase = "Swift runtime page claim";
+    const runtimeClaimChecks = await app.exports.runBrowserRuntimeClaimChecks();
+    if (runtimeClaimChecks !== 3) throw Error('Runtime claim checks failed');
     globalThis.browserPhase = "base checks";
     const result = {
         startupMilliseconds, wasmMemoryInitialBytes,
-        swiftHostChecks, swiftTransportChecks, lifecycleChecks: swiftLeaseChecks, identityStorageChecks,
+        swiftHostChecks, swiftTransportChecks, lifecycleChecks: swiftLeaseChecks, identityStorageChecks, runtimeClaimChecks,
         channelChecks: await app.exports.runBrowserChannelChecks(),
         earlyPolicyChecks: await app.exports.runBrowserEarlyPolicyChecks(),
         identity: JSON.parse(await app.exports.browserIdentitySummary()),

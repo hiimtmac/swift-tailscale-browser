@@ -158,6 +158,21 @@ func runBrowserChannelChecks() async throws(JSException) -> Int {
 			)
 		}
 
+		// The write count bounds writability as well as admission: a writer that
+		// stops when the channel is unwritable never meets the hard count limit.
+		let counted = BrowserByteChannel(loop: loop, maximumBufferedBytes: 64, highWaterBytes: 64, maximumWrites: 2)
+		defer { counted.stop() }
+		counted.activate()
+		counted.write(ByteBuffer(bytes: [1]), promise: nil)
+		try requireBrowserFixture(counted.isWritable, "One write of two made the channel unwritable")
+		counted.writeAndFlush(ByteBuffer(bytes: [2]), promise: nil)
+		try requireBrowserFixture(!counted.isWritable && counted.isActive, "Count saturation left the channel writable")
+		// The write being sent still counts until the transport completes it.
+		guard let sending = counted.takeOutbound() else { throw JSException(message: "No flushed write to send") }
+		try requireBrowserFixture(!counted.isWritable, "An in-flight write was not counted")
+		counted.completeOutbound(sending)
+		try requireBrowserFixture(counted.isWritable && counted.isActive, "Completion did not restore writability")
+
 		let abandoned = loop.scheduleTask(in: .hours(1)) { 1 }
 		let shutdown = Mutex(false)
 		abandoned.futureResult.whenFailure { _ in shutdown.withLock { $0 = true } }

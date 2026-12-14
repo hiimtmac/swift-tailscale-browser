@@ -296,6 +296,7 @@ function call(method, params = {}, sessionId) {
     assert.equal(result.result.value?.lifecycleChecks, 8);
     assert.equal(result.result.value?.swiftHostChecks, 24);
     assert.equal(result.result.value?.identityStorageChecks, 9);
+    assert.equal(result.result.value?.runtimeClaimChecks, 3);
     assert.equal(result.result.value?.swiftTransportChecks, 21);
     assert.ok(result.result.value?.clockMilliseconds >= 5, 'Swift browser clock did not advance');
     assert.ok(result.result.value?.clockHostMilliseconds >= 5, 'Browser clock sleep returned early');
@@ -398,6 +399,7 @@ function call(method, params = {}, sessionId) {
     assert.equal(restored.lifecycleChecks, 8);
     assert.equal(restored.swiftHostChecks, 24);
     assert.equal(restored.identityStorageChecks, 9);
+    assert.equal(restored.runtimeClaimChecks, 3);
     assert.equal(restored.swiftTransportChecks, 21);
     assert.equal(restored.identity.created, false);
     for (const key of ['machine', 'node', 'networkLock']) assert.equal(restored.identity[key], firstIdentity[key]);

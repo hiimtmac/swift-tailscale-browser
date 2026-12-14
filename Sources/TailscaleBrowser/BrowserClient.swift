@@ -15,10 +15,10 @@ public enum BrowserClient {
 		identityStorage: some BrowserIdentityStorage = .localStorage,
 		operation: @escaping @MainActor @Sendable (BrowserNode) async throws(any Error) -> Value
 	) async throws(any Error) -> Value {
-		BrowserRuntime.install(JavaScriptBrowserProvider(identityStorage: identityStorage))
-		return try await BrowserRuntime.withNode(
+		try await BrowserRuntime.withNode(
 			authKey: authKey,
 			configuration: configuration,
+			provider: JavaScriptBrowserProvider(identityStorage: identityStorage),
 			operation: operation
 		)
 	}
@@ -27,8 +27,10 @@ public enum BrowserClient {
 		configuration: BrowserConfiguration = BrowserConfiguration(),
 		identityStorage: some BrowserIdentityStorage = .localStorage
 	) async throws(BrowserClientError) {
-		BrowserRuntime.install(JavaScriptBrowserProvider(identityStorage: identityStorage))
-		try await BrowserRuntime.forgetIdentity(configuration: configuration)
+		try await BrowserRuntime.forgetIdentity(
+			configuration: configuration,
+			provider: JavaScriptBrowserProvider(identityStorage: identityStorage)
+		)
 	}
 	@MainActor public static func withConnection<Value: Sendable>(
 		authKey: String = "",
