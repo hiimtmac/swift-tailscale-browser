@@ -15,11 +15,7 @@ struct JavaScriptBrowserProvider: BrowserHostProvider {
 	}
 
 	var isOnline: Bool { BrowserHost.isOnline }
-	func diagnose(_ stage: String) {
-		if JSObject.global.browserTailnetDiagnosticsEnabled.boolean == true {
-			JSObject.global.browserTailnetFixtureStage = .string(stage)
-		}
-	}
+	func diagnose(_ stage: String) { BrowserDiagnostics.publishStage(stage) }
 	func sleep(until deadline: ContinuousClock.Instant) async throws(any Error) {
 		try await JavaScriptBrowserClock().sleep(until: deadline, tolerance: .zero)
 	}

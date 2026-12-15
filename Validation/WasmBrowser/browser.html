@@ -105,7 +105,7 @@ async function run() {
     if (identityStorageChecks !== 9) throw Error('Identity storage checks failed');
     globalThis.browserPhase = "Swift runtime page claim";
     const runtimeClaimChecks = await app.exports.runBrowserRuntimeClaimChecks();
-    if (runtimeClaimChecks !== 3) throw Error('Runtime claim checks failed');
+    if (runtimeClaimChecks !== 4) throw Error('Runtime claim checks failed');
     globalThis.browserPhase = "base checks";
     const result = {
         startupMilliseconds, wasmMemoryInitialBytes,

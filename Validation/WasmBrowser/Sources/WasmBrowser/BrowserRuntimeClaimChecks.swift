@@ -13,6 +13,10 @@ func runBrowserRuntimeClaimChecks() async throws(JSException) -> Int {
 private final class RecordingProvider: BrowserHostProvider {
 	private let base: any BrowserHostProvider
 	var calls: [String] = []
+	/// Fails identity reads, so a node fails to start without the network.
+	var failIdentity = false
+	/// Fails lease release after recording it.
+	var failRelease = false
 	private var grant: CheckedContinuation<Int, Never>?
 
 	init(base: any BrowserHostProvider) { self.base = base }
@@ -44,9 +48,13 @@ private final class RecordingProvider: BrowserHostProvider {
 		calls.append("acquireLease")
 		return await withCheckedContinuation { grant = $0 }
 	}
-	func releaseLease(_ id: Int) async throws(BrowserHostFailure) { calls.append("releaseLease") }
+	func releaseLease(_ id: Int) async throws(BrowserHostFailure) {
+		calls.append("releaseLease")
+		if failRelease { throw BrowserHostFailure(message: "release failed") }
+	}
 	func readIdentity(scope: String) throws(BrowserHostFailure) -> String {
 		calls.append("readIdentity")
+		if failIdentity { throw BrowserHostFailure(message: "identity unavailable") }
 		return ""
 	}
 	func createIdentity(scope: String, value: String) throws(BrowserHostFailure) { calls.append("createIdentity") }
@@ -129,6 +137,26 @@ enum BrowserRuntimeClaimChecks {
 		try require(second.calls == ["acquireLease", "removeIdentity", "releaseLease"], "Sequential removal")
 		try require(BrowserCoreHost.installedProvider as AnyObject === marker, "Provider retained")
 		try require(marker.calls.isEmpty, "The installed provider was used")
+		checks += 1
+
+		// 4. A node that fails to start releases its lease once, and a failing
+		// release does not replace the node's error.
+		let failing = RecordingProvider(base: installed)
+		failing.failIdentity = true
+		failing.failRelease = true
+		async let failed = outcome { () async throws(any Error) in
+			try await BrowserRuntime.withNode(configuration: configuration, provider: failing) { _ in }
+		}
+		turns = 0
+		while !failing.leaseRequested {
+			turns += 1
+			try require(turns < 1_000, "Failing node's lease was never requested")
+			await Task.yield()
+		}
+		failing.grantLease(1)
+		try require(await failed == .connectionFailed, "A release failure replaced the node's error")
+		try require(failing.calls.filter { $0 == "releaseLease" }.count == 1, "Lease released more than once")
+		try require(BrowserCoreHost.installedProvider as AnyObject === marker, "Provider retained after failure")
 		checks += 1
 		return checks
 	}

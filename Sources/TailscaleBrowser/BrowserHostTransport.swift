@@ -48,17 +48,6 @@ final class BrowserHostTransport<C: Clock<Duration>> {
 		return try await open(url.href.string!, subprotocol: "tailscale-control-protocol")
 	}
 
-	func openFixtureControl(origin base: String, handshake: String) async throws(JSException) -> Int {
-		let origin = try BrowserJavaScript.construct(JSObject.global.URL.object!, [base])
-		guard origin.origin.string == JSObject.global.location.origin.string,
-			origin.hostname.string == "127.0.0.1", origin.protocol.string == "http:"
-		else { throw JSException(message: "Expected loopback fixture origin") }
-		let url = try BrowserJavaScript.construct(JSObject.global.URL.object!, ["/control/ts2021", origin])
-		url.protocol = .string("ws:")
-		try BrowserJavaScript.call(url.searchParams.object!, "set", ["X-Tailscale-Handshake", handshake])
-		return try await open(url.href.string!, subprotocol: "tailscale-control-protocol")
-	}
-
 	func fetchText(_ url: String) async throws(JSException) -> String {
 		let abort = try BrowserJavaScript.construct(JSObject.global.AbortController.object!)
 		serial += 1
@@ -192,10 +181,7 @@ final class BrowserHostTransport<C: Clock<Duration>> {
 	}
 
 	private func publishResourceCount() {
-		// Existing opt-in fixture diagnostics expose counts only, never peer or key data.
-		if JSObject.global.browserTailnetDiagnosticsEnabled.boolean == true {
-			JSObject.global.browserTailnetSocketCount = .number(Double(sockets.count))
-		}
+		BrowserDiagnostics.publishSocketCount(sockets.count)
 	}
 
 	func cancelPendingOperations() {
